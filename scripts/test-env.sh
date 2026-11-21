@@ -176,16 +176,17 @@ sudo sysctl -w net.ipv4.tcp_congestion_control=bbr 2>/dev/null || true
 
 # Start local high-speed Redis container for MediaFlow HEAD & Segment Caching
 echo "Starting Redis cache for media proxy..."
+docker network create mediaflow-net 2>/dev/null || true
 docker rm -f mediaflow-redis 2>/dev/null || true
-docker run -d --restart always --name mediaflow-redis -p 6379:6379 redis:alpine || true
+docker run -d --restart always --name mediaflow-redis --network mediaflow-net -p 6379:6379 redis:alpine || true
 
 # Start media proxy service (8 concurrent workers + Redis cache for instant HEAD/Range proxying)
 echo "Starting media proxy..."
 docker rm -f mediaflow 2>/dev/null || true
-docker run -d --restart always --name mediaflow -p 8888:8888 \
+docker run -d --restart always --name mediaflow --network mediaflow-net -p 8888:8888 \
   -e API_PASSWORD="${MEDIAFLOW_PASS}" \
   -e WORKERS=8 \
-  -e REDIS_URL="redis://127.0.0.1:6379" \
+  -e REDIS_URL="redis://mediaflow-redis:6379" \
   -e FORWARDED_ALLOW_IPS=* \
   -e DISABLE_DOCS=true \
   mhdzumair/mediaflow-proxy:latest || true
