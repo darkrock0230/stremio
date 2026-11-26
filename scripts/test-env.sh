@@ -94,21 +94,26 @@ code = code.replace(old_crit, new_crit)
 # 4. Uncapped burst flood (100MB flood on start to prevent 500ms debounce pauses)
 code = re.sub(r'flood:\s*0,', 'flood: 104857600,', code)
 
-# 5. Pipelined requests per peer (multiplies block pipeline from 5 to 35 requests in flight)
-p = code.find('getRequestsNumber = function()')
-if p != -1:
-    end_p = code.find('}, shufflePriority', p)
-    if end_p != -1:
-        code = code[:p] + 'getRequestsNumber = function() { return 35; }' + code[end_p+1:]
+# 5. Preserve adaptive pipelined requests curve (50 requests for 1 peer -> 44 for 2 -> 5 for 30+ peers)
+# Hardcoding a flat number slows 1-2 peer swarms and chokes slow residential peers under 35+ queued blocks.
 
-# 6. Aggressive hotswap of slow peers (rapidly dumps peers crawling under 256 KB/s)
-code = code.replace('SPEED_THRESHOLD = 3 * piece.BLOCK_SIZE', 'SPEED_THRESHOLD = 16 * piece.BLOCK_SIZE')
+# 6. Balanced hotswap threshold (only deprioritizes peers crawling under 64 KB/s instead of dropping 100-250 KB/s peers)
+code = code.replace('SPEED_THRESHOLD = 3 * piece.BLOCK_SIZE', 'SPEED_THRESHOLD = 4 * piece.BLOCK_SIZE')
 
 # 7. Asynchronous SSD read concurrency (bagpipe 2 -> 8)
 code = code.replace('this._readpipe = new bagpipe(2)', 'this._readpipe = new bagpipe(8)')
 
-# 8. Disable Nagle algorithm on streaming HTTP sockets (flush video pieces with zero network delay)
-code = code.replace('res.setHeader("Cache-Control", "max-age=0, no-cache")', 'res.socket && res.socket.setNoDelay && res.socket.setNoDelay(true); res.setHeader("X-Accel-Buffering", "no"); res.setHeader("Cache-Control", "max-age=0, no-cache")')
+# 8. Enable 256MB in-memory LRU piece cache (keeps active pieces in RAM while persisting to 64GB SSD)
+code = code.replace('virtual: !0,', 'virtual: !0, storageMemoryCache: 268435456,', 1)
+
+# 9. Merge default UDP/HTTP trackers + DHT with addon trackers instead of discarding built-in trackers
+code = code.replace('sources: trackers', 'sources: Array.from(new Set(trackers.concat(defaults.peerSearch.sources || [])))', 1)
+
+# 10. Disable Nagle algorithm on streaming HTTP sockets (comma-safe inside minified expression)
+code = code.replace(
+    'res.setHeader("Cache-Control", "max-age=0, no-cache")',
+    '(res.socket && res.socket.setNoDelay && res.socket.setNoDelay(!0), res.setHeader("X-Accel-Buffering", "no"), res.setHeader("Cache-Control", "max-age=0, no-cache"))'
+)
 
 with open("server.js", "w", encoding="utf-8") as f:
     f.write(code)
@@ -122,9 +127,9 @@ cat << 'SETTINGS_EOF' > ~/.stremio-server/server-settings.json
   "cacheRoot": "/home/runner/.stremio-server",
   "cacheSize": 68719476736,
   "btMaxConnections": 400,
-  "btHandshakeTimeout": 2000,
-  "btRequestTimeout": 1200,
-  "btConnectionTimeout": 1800,
+  "btHandshakeTimeout": 10000,
+  "btRequestTimeout": 8000,
+  "btConnectionTimeout": 8000,
   "btDownloadSpeedSoftLimit": 9007199254740991,
   "btDownloadSpeedHardLimit": 9007199254740991,
   "btMinPeersForStable": 3
