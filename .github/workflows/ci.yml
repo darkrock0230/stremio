@@ -60,9 +60,8 @@ jobs:
 
       - name: Setup FFmpeg
         if: steps.preflight.outputs.active_runs == '0'
-        uses: FedericoCarboni/setup-ffmpeg@v3
-        with:
-          ffmpeg-version: release
+        uses: AnimMouse/setup-ffmpeg@v1
+        continue-on-error: true
 
       - name: Install Dependencies
         if: steps.preflight.outputs.active_runs == '0'
