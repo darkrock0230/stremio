@@ -103,8 +103,8 @@ code = code.replace('SPEED_THRESHOLD = 3 * piece.BLOCK_SIZE', 'SPEED_THRESHOLD =
 # 7. Asynchronous SSD read concurrency (bagpipe 2 -> 8)
 code = code.replace('this._readpipe = new bagpipe(2)', 'this._readpipe = new bagpipe(8)')
 
-# 8. Enable 256MB in-memory LRU piece cache (keeps active pieces in RAM while persisting to 64GB SSD)
-code = code.replace('virtual: !0,', 'virtual: !0, storageMemoryCache: 268435456,', 1)
+# 8. Enable 512MB in-memory LRU piece cache per torrent (keeps active pieces in RAM while persisting to 64GB SSD)
+code = code.replace('virtual: !0,', 'virtual: !0, storageMemoryCache: 536870912,', 1)
 
 # 9. Merge default UDP/HTTP trackers + DHT with addon trackers instead of discarding built-in trackers
 code = code.replace('sources: trackers', 'sources: Array.from(new Set(trackers.concat(defaults.peerSearch.sources || [])))', 1)
@@ -179,19 +179,26 @@ sudo modprobe tcp_bbr 2>/dev/null || true
 sudo sysctl -w net.core.default_qdisc=fq 2>/dev/null || true
 sudo sysctl -w net.ipv4.tcp_congestion_control=bbr 2>/dev/null || true
 
-# Start local high-speed Redis container for MediaFlow HEAD & Segment Caching
+# Start local high-speed Redis container (1GB RAM LRU cache, persistence disabled for zero disk stall)
 echo "Starting Redis cache for media proxy..."
 docker network create mediaflow-net 2>/dev/null || true
 docker rm -f mediaflow-redis 2>/dev/null || true
-docker run -d --restart always --name mediaflow-redis --network mediaflow-net -p 6379:6379 redis:alpine || true
+docker run -d --restart always --name mediaflow-redis --network mediaflow-net -p 6379:6379 \
+  redis:alpine redis-server --maxmemory 1024mb --maxmemory-policy allkeys-lru --save "" || true
 
-# Start media proxy service (8 concurrent workers + Redis cache for instant HEAD/Range proxying)
+# Start media proxy service (6 Gunicorn/Uvicorn workers across 4 vCPUs + deeper HLS/DASH prebuffer + Redis)
 echo "Starting media proxy..."
 docker rm -f mediaflow 2>/dev/null || true
 docker run -d --restart always --name mediaflow --network mediaflow-net -p 8888:8888 \
   -e API_PASSWORD="${MEDIAFLOW_PASS}" \
-  -e WORKERS=8 \
+  -e GUNICORN_WORKERS=6 \
   -e REDIS_URL="redis://mediaflow-redis:6379" \
+  -e HLS_PREBUFFER_SEGMENTS=10 \
+  -e HLS_PREBUFFER_CACHE_SIZE=100 \
+  -e DASH_PREBUFFER_SEGMENTS=10 \
+  -e DASH_PREBUFFER_CACHE_SIZE=100 \
+  -e DASH_PREFETCH_MAX_CONCURRENT=2 \
+  -e TRANSCODE_VIDEO_PRESET=veryfast \
   -e FORWARDED_ALLOW_IPS=* \
   -e DISABLE_DOCS=true \
   mhdzumair/mediaflow-proxy:latest || true
