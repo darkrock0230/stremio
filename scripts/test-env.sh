@@ -115,6 +115,9 @@ code = code.replace(
     '(res.socket && res.socket.setNoDelay && res.socket.setNoDelay(!0), res.setHeader("X-Accel-Buffering", "no"), res.setHeader("Cache-Control", "max-age=0, no-cache"))'
 )
 
+# 11. Short-circuit /device-info GPU probes on CPU-only cloud runner (instant response, prevents ffmpeg probe storms)
+code = code.replace('hwAccelProfiler(port, onHardwareAcceleration)', 'onHardwareAcceleration(!1)', 1)
+
 with open("server.js", "w", encoding="utf-8") as f:
     f.write(code)
 print("Engine core hyper-tuned successfully!")
